@@ -58,3 +58,23 @@ python -m yane.benchmarks.cppn_indirect_ablation --max-iter 1000 --seeds 3
 | 2026-05-19 | LunarLander-v3 | 30 Min | Nein | 135.54 | c7bef0d |
 | 2026-05-19 | BipedalWalker-v3 | 30 Min | Ja (Iter ~4551, ~16 Min) | 4.67 | 515ca96 |
 | 2026-05-21 | Blackjack-v1 | 3 Min | Nein | −0.0880 | 3ed1b0f |
+
+## Headless Automodus: Gymnasium und Atari
+
+`auto_gym.py` ruft den regulären `auto_train()`-Pfad auf, nicht die
+aufgabenspezifischen GUI-Presets. Eingabe- und Aktionsgröße werden aus den
+Gymnasium-Spaces abgeleitet. Unterstützt sind flach darstellbare Beobachtungen
+(einschließlich verkleinerter Bilder), diskrete Aktionen und begrenzte
+kontinuierliche Aktionen. Für `ALE/` muss zusätzlich `ale-py` installiert sein.
+
+```bash
+python -m yane.benchmarks.auto_gym CartPole-v1 ALE/Pong-v5 --seeds 0 1 2 --train-seconds 10 --holdouts 5
+```
+
+Der Bericht enthält pro Lauf das Budget, die Paketversionen, das rohe
+Trainingsreward und die Rewards des besten gefundenen Netzes und eines
+Zufallsagenten auf denselben, vom Training getrennten Start-Seeds. Eine
+Verbesserung gegenüber Zufall ist kein Nachweis, dass eine Umgebung gelöst ist.
+Die Zeitgrenze gilt für die Trainingsschleife; Profilierung und Holdout-Tests
+kommen hinzu. Fehler pro Fall erscheinen als JSON und ergeben einen
+Exitcode ungleich null, ohne die restlichen Fälle zu überspringen.
