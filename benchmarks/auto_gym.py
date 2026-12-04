@@ -9,7 +9,6 @@ import argparse
 import json
 import math
 import time
-from functools import partial
 from importlib.metadata import PackageNotFoundError, version
 from statistics import mean
 
@@ -116,7 +115,13 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup):
         # from this limit, and the current evaluation is allowed to finish.
         candidate.set_budget(total_time=train_seconds)
         tick = time.perf_counter()
-        evaluate = partial(_episode, env, train_seed, max_steps, encode, decode)
+        fitness_calls = 0
+
+        def evaluate(genome):
+            nonlocal fitness_calls
+            fitness_calls += 1
+            return _episode(env, train_seed, max_steps, encode, decode, genome)
+
         result = candidate.auto_train(
             evaluate, n_inputs=n_inputs, n_outputs=n_outputs,
             max_time_seconds=train_seconds, problem_name=env_id.replace("/", "_"),
@@ -134,6 +139,7 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup):
             "heldout_rewards": learned, "random_rewards": random,
             "heldout_mean": mean(learned), "random_mean": mean(random),
             "stop_reason": candidate.stop_reason, "auto_seconds": auto_seconds,
+            "fitness_calls": fitness_calls,
         }
     finally:
         env.close()
