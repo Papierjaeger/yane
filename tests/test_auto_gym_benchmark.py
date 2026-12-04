@@ -62,6 +62,7 @@ def test_benchmark_passes_discovered_dimensions_and_uses_heldout_seeds(monkeypat
 
         def auto_train(self, evaluator, **kwargs):
             seen["kwargs"] = kwargs
+            evaluator(FakeGenome())
             fitness = evaluator(FakeGenome())
             return SimpleNamespace(best_genome=FakeGenome(), final_fitness=fitness)
 
@@ -70,6 +71,7 @@ def test_benchmark_passes_discovered_dimensions_and_uses_heldout_seeds(monkeypat
     assert seen["kwargs"]["n_inputs"] == 4
     assert seen["kwargs"]["n_outputs"] == 2
     assert seen["seconds"] == 1.0
+    assert row["fitness_calls"] == 2
     assert row["train_episode_seed"] not in row["holdout_seeds"]
     assert len(set(row["holdout_seeds"])) == 3
     assert len(row["heldout_rewards"]) == len(row["random_rewards"]) == 3

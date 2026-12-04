@@ -73,7 +73,13 @@ python -m yane.benchmarks.auto_gym CartPole-v1 ALE/Pong-v5 --seeds 0 1 2 --train
 
 Der Bericht enthält pro Lauf das Budget, die Paketversionen, das rohe
 Trainingsreward und die Rewards des besten gefundenen Netzes und eines
-Zufallsagenten auf denselben, vom Training getrennten Start-Seeds. Eine
+Zufallsagenten auf denselben, vom Training getrennten Start-Seeds.
+`fitness_calls` zählt alle Aufrufe der Bewertungsfunktion durch
+`auto_train()`, einschließlich Profilierung und Training, aber ohne
+Holdout- oder Zufallsepisoden. `auto_seconds` misst die gesamte
+`auto_train()`-Phase und schließt die Holdout-Tests ebenfalls aus.
+Ein Referenzlauf über sieben Umgebungen ist im
+[Automodus-Baselinebericht](2026-12-04_auto_gym_baseline.md) dokumentiert. Eine
 Verbesserung gegenüber Zufall ist kein Nachweis, dass eine Umgebung gelöst ist.
 Die Zeitgrenze gilt für die Trainingsschleife; Profilierung und Holdout-Tests
 kommen hinzu. Fehler pro Fall erscheinen als JSON und ergeben einen
