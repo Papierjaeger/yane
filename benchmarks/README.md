@@ -84,3 +84,10 @@ Verbesserung gegenüber Zufall ist kein Nachweis, dass eine Umgebung gelöst ist
 Die Zeitgrenze gilt für die Trainingsschleife; Profilierung und Holdout-Tests
 kommen hinzu. Fehler pro Fall erscheinen als JSON und ergeben einen
 Exitcode ungleich null, ohne die restlichen Fälle zu überspringen.
+
+Für einen Vergleich der Bildvorverarbeitung gibt es `--pixel-sampling center`
+(Standard, ein Bildpunkt je Zelle) und `--pixel-sampling area` (Mittelwert
+aller Bildpunkte der Zelle). Beide verwenden dieselbe Eingabedimension. Das
+ist eine Benchmark-Option; der reguläre Trainingsalgorithmus und die GUI
+werden nicht geändert. Vergleiche bei gleichem Zeitbudget auch
+`fitness_calls`: Die Bildvorverarbeitung kann unterschiedlich teuer sein.
