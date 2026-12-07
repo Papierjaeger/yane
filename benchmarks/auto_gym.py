@@ -29,16 +29,31 @@ def _positive_float(value):
     return n
 
 
-def _observation_encoder(space):
+def _observation_encoder(space, pixel_sampling="center"):
     from gymnasium import spaces
     from gymnasium.spaces.utils import flatdim, flatten
 
-    # Pixel observations stay compact. Sample the center of each spatial bin.
+    # Keep the same input dimensions for both pixel sampling methods.
     if (isinstance(space, spaces.Box) and space.dtype == np.uint8
             and (len(space.shape) == 2 or
                  (len(space.shape) == 3 and space.shape[2] in (1, 3, 4)))):
         h, w = space.shape[:2]
         nh, nw = min(h, 14), min(w, 16)
+        if pixel_sampling == "area":
+            row_edges = np.arange(nh + 1) * h // nh
+            col_edges = np.arange(nw + 1) * w // nw
+            cell_scale = 255.0 * np.diff(row_edges)[:, None] * np.diff(col_edges)[None, :]
+
+            def encode_area(obs):
+                pixels = np.asarray(obs)
+                if pixels.ndim == 3:
+                    pixels = pixels[..., :3].mean(axis=-1)
+                row_sums = np.add.reduceat(pixels, row_edges[:-1], axis=0)
+                cell_sums = np.add.reduceat(row_sums, col_edges[:-1], axis=1)
+                return (cell_sums / cell_scale).ravel().tolist()
+
+            return nh * nw, encode_area
+
         rows = (np.arange(nh) * h + h // 2) // nh
         cols = (np.arange(nw) * w + w // 2) // nw
 
@@ -92,7 +107,7 @@ def _episode(env, seed, max_steps, encode, decode, genome=None):
     return total
 
 
-def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup):
+def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_sampling="center"):
     """Compare the learned policy and a random policy on the same held-out seeds."""
     import gymnasium as gym
     from yane import NeuroEvolution
@@ -105,7 +120,7 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup):
 
     env = gym.make(env_id, **opts)
     try:
-        n_inputs, encode = _observation_encoder(env.observation_space)
+        n_inputs, encode = _observation_encoder(env.observation_space, pixel_sampling)
         n_outputs, decode = _action_decoder(env.action_space)
         rng = np.random.default_rng(seed)
         train_seed, *test_seeds = map(int, rng.choice(2**31, holdouts + 1, replace=False))
@@ -153,6 +168,7 @@ def main(argv=None):
     parser.add_argument("--max-steps", type=_positive_int, default=500)
     parser.add_argument("--holdouts", type=_positive_int, default=5)
     parser.add_argument("--warmup", type=_positive_int, default=20)
+    parser.add_argument("--pixel-sampling", choices=("center", "area"), default="center")
     args = parser.parse_args(argv)
     if any(seed < 0 for seed in args.seeds):
         parser.error("seeds must be nonnegative")
@@ -165,7 +181,7 @@ def main(argv=None):
         except PackageNotFoundError:
             versions[package] = None
     budget = dict(train_seconds=args.train_seconds, max_steps=args.max_steps,
-                  holdouts=args.holdouts, warmup=args.warmup)
+                  holdouts=args.holdouts, warmup=args.warmup, pixel_sampling=args.pixel_sampling)
     failures = 0
     for env in args.env:
         for seed in args.seeds:

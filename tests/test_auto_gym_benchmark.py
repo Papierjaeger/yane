@@ -75,3 +75,34 @@ def test_benchmark_passes_discovered_dimensions_and_uses_heldout_seeds(monkeypat
     assert row["train_episode_seed"] not in row["holdout_seeds"]
     assert len(set(row["holdout_seeds"])) == 3
     assert len(row["heldout_rewards"]) == len(row["random_rewards"]) == 3
+
+
+def test_area_pixel_sampling_preserves_off_center_pixel_at_correct_weight():
+    # 29x33 gives unequal cell sizes. The last bin is 3x3.
+    shape = (29, 33)
+    space = gym.spaces.Box(0, 255, shape=shape, dtype=np.uint8)
+    size, area = _observation_encoder(space, "area")
+    _, center = _observation_encoder(space)
+    obs = np.zeros(shape, dtype=np.uint8)
+    obs[-1, -1] = 255
+    assert size == 224
+    assert sum(center(obs)) == 0
+    assert area(obs) == [0] * (size - 1) + [1 / 9]
+
+
+@pytest.mark.parametrize("channels", [1, 3, 4])
+def test_area_rgb_averages_color_channels_but_not_alpha(channels):
+    shape = (1, 2, channels)
+    obs = np.zeros(shape, dtype=np.uint8)
+    obs[:, 0, 0] = 255
+    if channels == 4:
+        obs[..., 3] = 255
+    size, area = _observation_encoder(gym.spaces.Box(0, 255, shape=shape, dtype=np.uint8), "area")
+    assert size == 2
+    assert area(obs) == [1 / min(3, channels), 0]
+
+
+def test_area_sampling_does_not_change_vector_observations():
+    space = gym.spaces.Box(-1, 1, shape=(2,), dtype=np.float32)
+    obs = np.array([0.25, -0.75], dtype=np.float32)
+    assert _observation_encoder(space, "area")[1](obs) == _observation_encoder(space)[1](obs)
