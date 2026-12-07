@@ -106,3 +106,79 @@ def test_area_sampling_does_not_change_vector_observations():
     space = gym.spaces.Box(-1, 1, shape=(2,), dtype=np.float32)
     obs = np.array([0.25, -0.75], dtype=np.float32)
     assert _observation_encoder(space, "area")[1](obs) == _observation_encoder(space)[1](obs)
+
+
+def test_action_trace_records_rewards_switches_and_ties_without_changing_score():
+    class FakeEnv:
+        def reset(self, *, seed):
+            self.step_number = 0
+            return 0, {}
+
+        def step(self, action):
+            self.step_number += 1
+            return self.step_number, (0, 3, -1)[self.step_number - 1], False, self.step_number == 3, {}
+
+    genome = SimpleNamespace(reset=lambda: None, forward=lambda obs: ([1, 1], [0, 1], [0, 1])[obs])
+    _, decode = _action_decoder(gym.spaces.Discrete(2))
+    trace = {}
+    assert _episode(FakeEnv(), 13, 5, lambda x: x, decode, genome, trace=trace) == 2
+    assert trace == {
+        "action_counts": {"0": 1, "1": 2}, "action_switches": 1, "positive_steps": 1,
+        "negative_steps": 1, "first_positive_step": 2, "top_score_ties": 1,
+        "steps": 3, "reward": 2,
+    }
+    assert _episode(FakeEnv(), 13, 5, lambda x: x, decode, genome) == 2
+
+
+def test_discrete_exploration_is_repeatable_and_keeps_random_baseline_separate():
+    class FakeEnv:
+        action_space = gym.spaces.Discrete(4)
+
+        def reset(self, *, seed):
+            return 0, {}
+
+        def step(self, action):
+            return 0, int(action == 1), False, False, {}
+
+    genome = SimpleNamespace(reset=lambda: None, forward=lambda obs: [1, 0, 0, 0])
+    _, decode = _action_decoder(FakeEnv.action_space)
+
+    def simulate(rate, policy=genome):
+        trace = {}
+        _episode(FakeEnv(), 77, 100, lambda x: x, decode, policy, trace=trace, exploration_rate=rate)
+        return trace
+
+    assert simulate(0)["action_counts"] == {"0": 100}
+    assert len(simulate(0.1)["action_counts"]) > 1
+    assert simulate(0.1) == simulate(0.1)
+    assert simulate(0, None) == simulate(0.1, None)
+
+
+def test_trace_rejects_non_discrete_actions():
+    with pytest.raises(ValueError, match="require discrete actions"):
+        run_case("MountainCarContinuous-v0", 13, train_seconds=1, max_steps=10,
+                 holdouts=3, warmup=5, trace_actions=True)
+
+
+def test_seeded_tie_sampling_only_chooses_joint_maxima():
+    class FakeEnv:
+        action_space = gym.spaces.Discrete(3, start=4)
+
+        def reset(self, *, seed):
+            return 0, {}
+
+        def step(self, action):
+            return 0, 0, False, False, {}
+
+    genome = SimpleNamespace(reset=lambda: None, forward=lambda obs: [1, 0, 1])
+    _, decode = _action_decoder(FakeEnv.action_space)
+
+    def simulate():
+        trace = {}
+        _episode(FakeEnv(), 77, 100, lambda x: x, decode, genome, trace=trace, sample_ties=True)
+        return trace
+
+    trace = simulate()
+    assert set(trace["action_counts"]) == {"4", "6"}
+    assert trace["top_score_ties"] == 100
+    assert trace == simulate()

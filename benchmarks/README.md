@@ -91,3 +91,14 @@ aller Bildpunkte der Zelle). Beide verwenden dieselbe Eingabedimension. Das
 ist eine Benchmark-Option; der reguläre Trainingsalgorithmus und die GUI
 werden nicht geändert. Vergleiche bei gleichem Zeitbudget auch
 `fitness_calls`: Die Bildvorverarbeitung kann unterschiedlich teuer sein.
+
+Für diskrete Aktionen kann `--trace-actions` zusätzlich pro Episode
+Aktionshäufigkeiten, Wechsel, Gleichstände und positive/negative
+Belohnungsschritte protokollieren (Profilierung, Training, Holdouts und
+Zufall getrennt). `--exploration-rate 0.1` ersetzt versuchsweise 10 % der
+Netzaktionen durch Zufallsaktionen, `--sample-ties` löst exakte
+Gleichstände unter den besten Aktionen zufällig statt nach erstem Index.
+Beide Optionen sind beim Training und bei der Auswertung aktiv; sie
+verändern weder die zufällige Vergleichspolitik noch die Standardwerte.
+Der [Explorationsvergleich](2026-12-07_discrete_exploration.md)
+dokumentiert den Nutzen und die Grenzen der Versuche.

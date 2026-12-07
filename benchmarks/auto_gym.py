@@ -90,24 +90,64 @@ def _action_decoder(space):
     raise ValueError(f"unsupported action space: {space!r}")
 
 
-def _episode(env, seed, max_steps, encode, decode, genome=None):
+def _episode(env, seed, max_steps, encode, decode, genome=None, *, trace=None,
+             exploration_rate=0.0, sample_ties=False):
     obs, _ = env.reset(seed=seed)
     if genome is None:
         env.action_space.seed(seed)
     else:
         genome.reset()
+    exploration = (np.random.default_rng(seed ^ 0xD150) if genome is not None
+                   and exploration_rate > 0 else None)
+    if exploration is not None:
+        env.action_space.seed(seed)
+    tie_rng = np.random.default_rng(seed ^ 0xD151) if genome is not None and sample_ties else None
     total = 0.0
-    for _ in range(max_steps):
-        action = (env.action_space.sample() if genome is None
-                  else decode(genome.forward(encode(obs))))
+    previous = None
+    if trace is not None:
+        trace.update(action_counts={}, action_switches=0, positive_steps=0,
+                     negative_steps=0, first_positive_step=None, top_score_ties=0)
+    for step in range(1, max_steps + 1):
+        if genome is None:
+            action = env.action_space.sample()
+        else:
+            outputs = genome.forward(encode(obs))
+            action = decode(outputs)
+            if tie_rng is not None:
+                maximum = max(outputs)
+                tied = [i for i, value in enumerate(outputs) if value == maximum]
+                if len(tied) > 1:
+                    if trace is not None:
+                        trace["top_score_ties"] += 1
+                    action = int(env.action_space.start) + tied[int(tie_rng.integers(len(tied)))]
+            elif trace is not None:
+                maximum = max(outputs)
+                trace["top_score_ties"] += sum(value == maximum for value in outputs) > 1
+            if exploration is not None and exploration.random() < exploration_rate:
+                action = env.action_space.sample()
         obs, reward, terminated, truncated, _ = env.step(action)
         total += float(reward)
+        if trace is not None:
+            counts = trace["action_counts"]
+            key = str(int(action))
+            counts[key] = counts.get(key, 0) + 1
+            trace["action_switches"] += previous is not None and key != previous
+            previous = key
+            if reward > 0:
+                trace["positive_steps"] += 1
+                if trace["first_positive_step"] is None:
+                    trace["first_positive_step"] = step
+            if reward < 0:
+                trace["negative_steps"] += 1
         if terminated or truncated:
             break
+    if trace is not None:
+        trace.update(steps=step, reward=total)
     return total
 
 
-def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_sampling="center"):
+def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_sampling="center",
+             trace_actions=False, exploration_rate=0.0, sample_ties=False):
     """Compare the learned policy and a random policy on the same held-out seeds."""
     import gymnasium as gym
     from yane import NeuroEvolution
@@ -120,6 +160,9 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
 
     env = gym.make(env_id, **opts)
     try:
+        discrete = isinstance(env.action_space, gym.spaces.Discrete)
+        if (trace_actions or exploration_rate or sample_ties) and not discrete:
+            raise ValueError("action tracing and exploration experiment require discrete actions")
         n_inputs, encode = _observation_encoder(env.observation_space, pixel_sampling)
         n_outputs, decode = _action_decoder(env.action_space)
         rng = np.random.default_rng(seed)
@@ -131,11 +174,34 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
         candidate.set_budget(total_time=train_seconds)
         tick = time.perf_counter()
         fitness_calls = 0
+        traces = {phase: [] for phase in ("profiling", "training", "heldout", "random")}
+        phase = "training"
+
+        if trace_actions:
+            original_profile = candidate.profile_problem
+
+            def profile_with_trace(evaluator, n_warmup):
+                nonlocal phase
+                phase = "profiling"
+                try:
+                    return original_profile(evaluator, n_warmup=n_warmup)
+                finally:
+                    phase = "training"
+
+            candidate.profile_problem = profile_with_trace
+
+        def episode(label, episode_seed, genome=None):
+            trace = {} if trace_actions else None
+            reward = _episode(env, episode_seed, max_steps, encode, decode, genome,
+                              trace=trace, exploration_rate=exploration_rate, sample_ties=sample_ties)
+            if trace is not None:
+                traces[label].append(trace)
+            return reward
 
         def evaluate(genome):
             nonlocal fitness_calls
             fitness_calls += 1
-            return _episode(env, train_seed, max_steps, encode, decode, genome)
+            return episode(phase, train_seed, genome)
 
         result = candidate.auto_train(
             evaluate, n_inputs=n_inputs, n_outputs=n_outputs,
@@ -145,8 +211,8 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
         auto_seconds = time.perf_counter() - tick
         if result.best_genome is None:
             raise RuntimeError("auto_train returned no evaluated genome")
-        learned = [_episode(env, s, max_steps, encode, decode, result.best_genome) for s in test_seeds]
-        random = [_episode(env, s, max_steps, encode, decode) for s in test_seeds]
+        learned = [episode("heldout", s, result.best_genome) for s in test_seeds]
+        random = [episode("random", s) for s in test_seeds]
         return {
             "env": env_id, "seed": seed, "inputs": n_inputs, "outputs": n_outputs,
             "train_episode_seed": train_seed, "holdout_seeds": test_seeds,
@@ -155,6 +221,7 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
             "heldout_mean": mean(learned), "random_mean": mean(random),
             "stop_reason": candidate.stop_reason, "auto_seconds": auto_seconds,
             "fitness_calls": fitness_calls,
+            **({"action_traces": traces} if trace_actions else {}),
         }
     finally:
         env.close()
@@ -169,7 +236,12 @@ def main(argv=None):
     parser.add_argument("--holdouts", type=_positive_int, default=5)
     parser.add_argument("--warmup", type=_positive_int, default=20)
     parser.add_argument("--pixel-sampling", choices=("center", "area"), default="center")
+    parser.add_argument("--trace-actions", action="store_true")
+    parser.add_argument("--exploration-rate", type=float, default=0.0)
+    parser.add_argument("--sample-ties", action="store_true")
     args = parser.parse_args(argv)
+    if not 0 <= args.exploration_rate <= 1:
+        parser.error("exploration-rate must be between 0 and 1")
     if any(seed < 0 for seed in args.seeds):
         parser.error("seeds must be nonnegative")
     if args.warmup < 5:
@@ -182,6 +254,8 @@ def main(argv=None):
             versions[package] = None
     budget = dict(train_seconds=args.train_seconds, max_steps=args.max_steps,
                   holdouts=args.holdouts, warmup=args.warmup, pixel_sampling=args.pixel_sampling)
+    budget.update(trace_actions=args.trace_actions, exploration_rate=args.exploration_rate,
+                  sample_ties=args.sample_ties)
     failures = 0
     for env in args.env:
         for seed in args.seeds:
