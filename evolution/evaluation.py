@@ -174,6 +174,13 @@ class EvaluationRunner:
         # Runs outside the elapsed_ms window so efficiency-penalty sees only the
         # actual eval time, not the hill-climbing overhead.
         n_lamarck_steps = 0
+        refinement_calls = 0
+
+        def evaluate_refinement(candidate: Genome) -> float:
+            nonlocal refinement_calls
+            refinement_calls += 1
+            return fitness_fn(candidate)
+
         sp = population.get_species_for_genome(genome)
         species_id = id(sp) if sp is not None else None
         _lamarck_eligible = lamarck.is_eligible_for_species(species_id)
@@ -187,7 +194,7 @@ class EvaluationRunner:
                 refine_fn = lamarck.refine_cma_es
             else:
                 refine_fn = lamarck.refine
-            refine_fn(genome, fitness_fn, n_steps=lamarck.steps)
+            refine_fn(genome, evaluate_refinement, n_steps=lamarck.steps)
             n_lamarck_steps = lamarck.steps
             lamarck.n_applied += 1
             lamarck.n_steps_total += lamarck.steps
@@ -272,7 +279,7 @@ class EvaluationRunner:
                     refine_fn = lamarck.refine
                 old_fitness = fitness
                 fitness = refine_fn(
-                    genome, fitness_fn,
+                    genome, evaluate_refinement,
                     baseline_fitness=fitness,
                     n_steps=n_steps,
                 )
@@ -294,5 +301,5 @@ class EvaluationRunner:
             stopped_early=stopped_early,
             early_stop_reason=early_stop_reason,
             raw_fitnesses=raw,
-            n_fitness_calls=len(raw) if raw else 1,
+            n_fitness_calls=(len(raw) if raw else 1) + refinement_calls,
         )
