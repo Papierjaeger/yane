@@ -660,14 +660,16 @@ class NeuroEvolution:
         self.max_iterations = n
 
     def set_max_evaluations(self, n: int) -> None:
-        """Stop training after n total fitness evaluations.
+        """Stop at the first genome boundary at or past n fitness evaluations.
 
         Unlike max_iterations which counts spawned genomes, this counts actual
-        fitness-function calls — so with n_evaluations=3 per genome each
-        iteration uses 3 evaluations toward this limit.
+        fitness evaluations within the training loop, including calls made
+        during weight refinement. For generator evaluators, each yielded
+        episode counts as an evaluation. The current genome finishes before
+        this limit is checked. Profiling and post-training checks are separate.
 
         Args:
-            n: Maximum number of fitness-function calls before training stops.
+            n: Evaluation threshold checked after each completed genome.
         """
         self._max_evaluations = max(1, n)
 
@@ -2352,7 +2354,8 @@ class NeuroEvolution:
         Runs until a stop condition is reached or indefinitely if none is set.
         Stop conditions (checked in priority order):
         - ``min_fitness`` — stops when a genome reaches the target fitness.
-        - ``max_evaluations`` — stops after N total fitness-function calls.
+        - ``max_evaluations`` — stops at the next genome boundary after reaching
+          the training evaluation threshold (including weight refinement).
         - ``max_iterations`` — stops after N genome evaluations.
         - Convergence — stops when IQR < ``fitness_spread_eps`` at full stagnation.
         - ``"curriculum_complete"`` — all curriculum stages finished (curriculum
@@ -5667,14 +5670,14 @@ class NeuroEvolution:
         )
 
         # ── 7. Train ────────────────────────────────────────────────────────
-        self.train(evaluator)
+        train_iterations = self.train(evaluator)
 
         wall_time = _time.time() - t_start
 
         # ── 8. Collect results ───────────────────────────────────────────────
         _best = self._population.get_best() if self._population else None
         final_fitness = _best.raw_fitness if _best else -float("inf")
-        total_generations = self._n_evaluations_done // max(1, pop_size)
+        total_generations = train_iterations // max(1, pop_size)
         active_features = (
             self._feature_gate.get_active_features()
             if self._feature_gate is not None else []
