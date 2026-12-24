@@ -70,6 +70,7 @@ def _derive_run_name(fitness_fn: Callable) -> str:
 class NeuroEvolution:
     def __init__(self, seed: int | None = None) -> None:
         self._population: Population | None = None
+        self._fresh_auto_start_seed: Genome | None = None
         self.min_fitness: float | None = None
         self.max_iterations: int | None = None
         self._seed: int | None = seed
@@ -321,6 +322,7 @@ class NeuroEvolution:
         from yane.util.activation import ActivationType
         import random
 
+        self._fresh_auto_start_seed = None
         self._apply_seed()
 
         # Cache for logging / introspection.
@@ -500,6 +502,8 @@ class NeuroEvolution:
                     )
             except (TypeError, AttributeError):
                 pass
+
+        self._fresh_auto_start_seed = initial
 
     def set_seed(self, seed: int | None) -> None:
         """Set or clear the random seed.
@@ -2397,6 +2401,8 @@ class NeuroEvolution:
                 "Call set_curriculum() first or pass a fitness function."
             )
 
+        self._fresh_auto_start_seed = None
+
         # --- Structured logging setup ----------------------------------------
         name = run_name or (
             self._curriculum.current_stage.name or "curriculum"
@@ -3706,6 +3712,7 @@ class NeuroEvolution:
                     f"({changed}). Load it into a fresh NeuroEvolution instance "
                     "or use warm_start_from_checkpoint() for transfer."
                 )
+        self._fresh_auto_start_seed = None
         self._population  = payload["population"]
         self._tracker     = payload["tracker"]
         self._lamarck.n_applied       = payload.get("lamarck_n_applied", 0)
@@ -3838,6 +3845,7 @@ class NeuroEvolution:
         if not kept:
             raise ValueError("No checkpoint genomes passed the warm-start filter")
 
+        self._fresh_auto_start_seed = None
         self._tracker = payload.get("tracker", self._tracker)
         self._population = Population(
             max_size=self._population_size,
@@ -4026,6 +4034,7 @@ class NeuroEvolution:
     def next_genome(self) -> Genome:
         """Select the next genome for evaluation. Use submit_fitness() when done."""
         self._ensure_configured()
+        self._fresh_auto_start_seed = None
         self._current_genome = self._population.select_for_evaluation()
         return self._current_genome
 
@@ -5123,6 +5132,7 @@ class NeuroEvolution:
         if freeze_layers:
             self._freeze_genome_layers(genome, freeze_layers)
 
+        self._fresh_auto_start_seed = None
         self._population._template = genome.copy()
         self._population._unevaluated = [genome]
         self._population._evaluated = []
@@ -5670,6 +5680,8 @@ class NeuroEvolution:
         )
 
         # ── 7. Train ────────────────────────────────────────────────────────
+        from yane.evolution.auto_start import seed_auto_population
+        added_start_candidates = seed_auto_population(self)
         train_iterations = self.train(evaluator)
 
         wall_time = _time.time() - t_start
@@ -5718,7 +5730,7 @@ class NeuroEvolution:
             active_features=active_features,
             final_params=final_params,
             problem_profile=profile,
-            auto_config_report=report,
+            auto_config_report=report + f"\nAdditional fresh start candidates: {added_start_candidates}",
             kb_suggestions_used=_kb_suggestions_used,
             n_kb_suggestions=len(_suggestions),
         )
