@@ -182,3 +182,20 @@ def test_seeded_tie_sampling_only_chooses_joint_maxima():
     assert set(trace["action_counts"]) == {"4", "6"}
     assert trace["top_score_ties"] == 100
     assert trace == simulate()
+
+@pytest.mark.parametrize("env_id", ["CartPole-v1", "Acrobot-v1", "FrozenLake-v1", "Pendulum-v1"])
+def test_eval_budget_reports_independent_training_and_profiling(env_id, tmp_path, monkeypatch):
+    from yane.util import logger
+    monkeypatch.setattr(logger, "log_root", tmp_path)
+    row = run_case(env_id, 103, train_seconds=None, train_evaluations=17,
+                   max_steps=30, holdouts=2, warmup=5)
+    assert row["training_calls"] == 17
+    assert row["profiling_calls"] == 10
+    assert row["fitness_calls"] == 27
+    assert row["stop_reason"] == "max_evaluations"
+
+
+def test_reject_ambiguous_budget():
+    with pytest.raises(ValueError, match="exactly one"):
+        run_case("CartPole-v1", 1, train_seconds=10, train_evaluations=5,
+                 max_steps=30, holdouts=2, warmup=5)

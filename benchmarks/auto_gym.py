@@ -147,10 +147,19 @@ def _episode(env, seed, max_steps, encode, decode, genome=None, *, trace=None,
 
 
 def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_sampling="center",
-             trace_actions=False, exploration_rate=0.0, sample_ties=False):
+             trace_actions=False, exploration_rate=0.0, sample_ties=False,
+             train_evaluations=None):
     """Compare the learned policy and a random policy on the same held-out seeds."""
     import gymnasium as gym
     from yane import NeuroEvolution
+
+    from contextlib import nullcontext
+    from yane.benchmarks.scalar_cap import exact_cap
+
+    if train_evaluations is not None and (type(train_evaluations) is not int or train_evaluations < 1):
+        raise ValueError("train_evaluations must be a positive integer")
+    if (train_seconds is None) == (train_evaluations is None):
+        raise ValueError("choose exactly one of train_seconds and train_evaluations")
 
     opts = {}
     if env_id.startswith("ALE/"):
@@ -171,13 +180,17 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
         # auto_train estimates an iteration budget; enforce a wall budget during
         # training, too. Profiling and held-out evaluation are measured separately
         # from this limit, and the current evaluation is allowed to finish.
-        candidate.set_budget(total_time=train_seconds)
+        if train_evaluations is None:
+            candidate.set_budget(total_time=train_seconds)
+        else:
+            candidate.set_max_evaluations(train_evaluations)
         tick = time.perf_counter()
         fitness_calls = 0
+        phase_calls = {"profiling": 0, "training": 0}
         traces = {phase: [] for phase in ("profiling", "training", "heldout", "random")}
         phase = "training"
 
-        if trace_actions:
+        if trace_actions or train_evaluations is not None:
             original_profile = candidate.profile_problem
 
             def profile_with_trace(evaluator, n_warmup):
@@ -201,13 +214,20 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
         def evaluate(genome):
             nonlocal fitness_calls
             fitness_calls += 1
+            phase_calls[phase] += 1
             return episode(phase, train_seed, genome)
 
-        result = candidate.auto_train(
-            evaluate, n_inputs=n_inputs, n_outputs=n_outputs,
-            max_time_seconds=train_seconds, problem_name=env_id.replace("/", "_"),
-            n_warmup=warmup,
-        )
+        with exact_cap(candidate) if train_evaluations is not None else nullcontext():
+            result = candidate.auto_train(
+                evaluate, n_inputs=n_inputs, n_outputs=n_outputs,
+                max_time_seconds=train_seconds, problem_name=env_id.replace("/", "_"),
+                n_warmup=warmup,
+            )
+        if train_evaluations is not None:
+            if phase_calls["training"] != candidate._n_evaluations_done:
+                raise RuntimeError("training evaluator-call count mismatch")
+            if phase_calls["training"] > train_evaluations:
+                raise RuntimeError("training evaluator-call budget exceeded")
         auto_seconds = time.perf_counter() - tick
         if result.best_genome is None:
             raise RuntimeError("auto_train returned no evaluated genome")
@@ -221,6 +241,8 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
             "heldout_mean": mean(learned), "random_mean": mean(random),
             "stop_reason": candidate.stop_reason, "auto_seconds": auto_seconds,
             "fitness_calls": fitness_calls,
+            **({"profiling_calls": phase_calls["profiling"],
+                "training_calls": phase_calls["training"]} if train_evaluations is not None else {}),
             **({"action_traces": traces} if trace_actions else {}),
         }
     finally:
@@ -231,7 +253,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("env", nargs="+", help="Gymnasium environment IDs")
     parser.add_argument("--seeds", nargs="+", type=int, default=[0])
-    parser.add_argument("--train-seconds", type=_positive_float, default=10.0)
+    budget_group = parser.add_mutually_exclusive_group()
+    budget_group.add_argument("--train-seconds", type=_positive_float)
+    budget_group.add_argument("--train-evaluations", type=_positive_int,
+                              help="experimental scalar evaluator-call cap; profiling excluded")
     parser.add_argument("--max-steps", type=_positive_int, default=500)
     parser.add_argument("--holdouts", type=_positive_int, default=5)
     parser.add_argument("--warmup", type=_positive_int, default=20)
@@ -252,7 +277,10 @@ def main(argv=None):
             versions[package] = version(package)
         except PackageNotFoundError:
             versions[package] = None
-    budget = dict(train_seconds=args.train_seconds, max_steps=args.max_steps,
+    train_seconds = args.train_seconds if args.train_evaluations is None else None
+    if train_seconds is None and args.train_evaluations is None:
+        train_seconds = 10.0
+    budget = dict(train_seconds=train_seconds, train_evaluations=args.train_evaluations, max_steps=args.max_steps,
                   holdouts=args.holdouts, warmup=args.warmup, pixel_sampling=args.pixel_sampling)
     budget.update(trace_actions=args.trace_actions, exploration_rate=args.exploration_rate,
                   sample_ties=args.sample_ties)
