@@ -102,3 +102,30 @@ Beide Optionen sind beim Training und bei der Auswertung aktiv; sie
 verändern weder die zufällige Vergleichspolitik noch die Standardwerte.
 Der [Explorationsvergleich](2026-12-07_discrete_exploration.md)
 dokumentiert den Nutzen und die Grenzen der Versuche.
+
+### Vergleich mit festem Bewertungsbudget (experimentell)
+
+```bash
+python -m yane.benchmarks.auto_gym CartPole-v1 ALE/Pong-v5 --seeds 0 1 2 --train-evaluations 100 --warmup 5 --holdouts 5
+```
+
+Statt eines Zeitbudgets kann der Benchmark die tatsächlichen skalaren
+Aufrufe der Bewertungsfunktion in der Trainingsschleife begrenzen.
+Optionale Gewichtsverfeinerung wird vor ihrer Ausführung so reduziert,
+dass Platz für eine vollständige Hauptbewertung (sowie möglichst die
+konfigurierten Anytime-Promotionen) bleibt. Kein Kandidat wird mitten
+in einer Gewichtsänderung abgebrochen, nur um das Budget aufzufüllen.
+Die Standardtrainings-API und die GUI bleiben unverändert.
+
+`training_calls` und `profiling_calls` werden unabhängig gezählt;
+ihre Summe ergibt `fitness_calls`. Ein früherer regulärer Stopp kann
+das Budget unterschreiten. Vergleiche nur tatsächlich gleiche
+Trainings- und Profilierungszahlen. Die Grenze zählt Bewerteraufrufe,
+nicht simulierte Schritte, Laufzeit oder bereits erfolgte Holdouts.
+Bei Gymnasium ist ein Bewerteraufruf eine Episode mit dem eingestellten
+Schrittelimit; tatsächlich ausgeführte Episodenschritte können variieren.
+Der experimentelle Modus unterstützt skalare Einzelbewertungen und
+Anytime-Evaluation mit Mindestanzahl eins. Andere Evaluierungsformen
+werden abgelehnt, statt unvollständig bewertete Kandidaten einzureichen.
+`--train-seconds` ist alternativ, nicht gleichzeitig verwendbar.
+Bei umfangreichen Läufen zusätzlich eine externe Laufzeitgrenze setzen.
