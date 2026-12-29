@@ -129,3 +129,31 @@ Anytime-Evaluation mit Mindestanzahl eins. Andere Evaluierungsformen
 werden abgelehnt, statt unvollständig bewertete Kandidaten einzureichen.
 `--train-seconds` ist alternativ, nicht gleichzeitig verwendbar.
 Bei umfangreichen Läufen zusätzlich eine externe Laufzeitgrenze setzen.
+
+### Abhängigkeit von Beobachtungen messen (opt-in)
+
+```bash
+python -m yane.benchmarks.auto_gym CartPole-v1 Pendulum-v1 ALE/Pong-v5 --seeds 103 107 109 --train-evaluations 100 --warmup 5 --holdouts 6 --observation-ablation
+```
+
+Die Zusatzdiagnose verwendet das bereits trainierte Netz auf denselben
+Holdout-Seeds (kein zusätzliches Training, keine zufällige Exploration,
+keine zufällige Auflösung von Gleichständen, kein probabilistisches
+Ausgaberauschen). Für jede Episode werden frische Netzkopien zurückgesetzt.
+Ein Netz bekommt laufend echte Beobachtungen, ein anderes nur die kodierte
+Startbeobachtung. Ein drittes Netz läuft als Schatten auf der Live-Trajektorie;
+seine abweichenden Entscheidungen werden gezählt, aber nicht ausgeführt.
+Auch kontinuierliche Aktionen werden unterstützt (absolute Toleranz 1e-6).
+Netzzustand darf sich weiterhin über die Zeit entwickeln.
+
+`observation_ablation` meldet die beiden Greedy-Rewards, ihre Differenz,
+Aktionsabweichungen auf gleicher Trajektorie und Episodenschritte getrennt.
+Bei Atari wird auch die Sticky-Action-Wahrscheinlichkeit protokolliert.
+`episode_steps` zählt zusätzlich die tatsächlichen Schritte der bisherigen
+Profilierungs-, Trainings-, Holdout- und Zufallsdurchläufe. Diagnoseschritte
+werden nur in deren eigenen Feldern gezählt; die Aufrufbudgets bleiben
+unverändert. Mehr Aktionsabweichungen allein belegen keine Verbesserung:
+erst ein konsistenter unabhängiger Reward-Vorteil mit echten Beobachtungen
+spricht für deren Nutzen. Recurrent Policies können auch ohne wechselnde
+Eingabe verschiedene Aktionen erzeugen. Unterschiedliche Episodenlängen
+und Zufall der Umgebung müssen bei der Interpretation berücksichtigt werden.
