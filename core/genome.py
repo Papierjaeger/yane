@@ -442,7 +442,6 @@ class Genome:
         for node in self.input_nodes:
             entry = _build(node)
             if (node._activation is ActivationType.LINEAR
-                    and node.bias == 0.0
                     and not node._persist_value):
                 trivial_data.append((node,) + entry)
             else:
@@ -475,8 +474,9 @@ class Genome:
                 values[idx] = 0.0
 
             for node, ni, pairs, tgt_arr, wt_arr, scratch, use_np in trivial_data:
+                # Refinement changes biases in place; do not cache the zero-bias assumption.
                 val = (data[node.input_index] * node.input_scale
-                       if node.input_index < n_data else 0.0)
+                       if node.input_index < n_data else 0.0) + node.bias
                 if use_np:
                     _np.multiply(wt_arr, val, out=scratch)
                     values[tgt_arr] += scratch
@@ -577,7 +577,6 @@ class Genome:
         general_inputs = []
         for node in self.input_nodes:
             if (node._activation is ActivationType.LINEAR
-                    and node.bias == 0.0
                     and not node._persist_value):
                 # Snapshot only enabled connections at compile time — zero runtime
                 # overhead for disabled connections in the acyclic fast path.
@@ -592,7 +591,7 @@ class Genome:
                 n = len(data)
                 for node, conns in trivial_inputs:
                     val = (data[node.input_index] * node.input_scale
-                           if node.input_index < n else 0.0)
+                           if node.input_index < n else 0.0) + node.bias
                     for conn in conns:
                         conn.target.value += conn._weight * val
                     node.value = 0.0
@@ -610,7 +609,7 @@ class Genome:
                 n = len(data)
                 for node, conns in trivial_inputs:
                     val = (data[node.input_index] * node.input_scale
-                           if node.input_index < n else 0.0)
+                           if node.input_index < n else 0.0) + node.bias
                     for conn in conns:
                         conn.target.value += conn._weight * val
                     node.value = 0.0
