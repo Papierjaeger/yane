@@ -91,7 +91,7 @@ def _action_decoder(space):
 
 
 def _episode(env, seed, max_steps, encode, decode, genome=None, *, trace=None,
-             exploration_rate=0.0, sample_ties=False):
+             exploration_rate=0.0, sample_ties=False, steps_out=None):
     obs, _ = env.reset(seed=seed)
     if genome is None:
         env.action_space.seed(seed)
@@ -143,18 +143,21 @@ def _episode(env, seed, max_steps, encode, decode, genome=None, *, trace=None,
             break
     if trace is not None:
         trace.update(steps=step, reward=total)
+    if steps_out is not None:
+        steps_out[0] += step
     return total
 
 
 def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_sampling="center",
              trace_actions=False, exploration_rate=0.0, sample_ties=False,
-             train_evaluations=None):
+             train_evaluations=None, observation_ablation=False):
     """Compare the learned policy and a random policy on the same held-out seeds."""
     import gymnasium as gym
     from yane import NeuroEvolution
 
     from contextlib import nullcontext
     from yane.benchmarks.scalar_cap import exact_cap
+    from yane.benchmarks.observation_ablation import compare_observations
 
     if train_evaluations is not None and (type(train_evaluations) is not int or train_evaluations < 1):
         raise ValueError("train_evaluations must be a positive integer")
@@ -189,8 +192,9 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
         phase_calls = {"profiling": 0, "training": 0}
         traces = {phase: [] for phase in ("profiling", "training", "heldout", "random")}
         phase = "training"
+        episode_steps = {name: [0] for name in traces} if observation_ablation else None
 
-        if trace_actions or train_evaluations is not None:
+        if trace_actions or train_evaluations is not None or observation_ablation:
             original_profile = candidate.profile_problem
 
             def profile_with_trace(evaluator, n_warmup):
@@ -206,7 +210,8 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
         def episode(label, episode_seed, genome=None):
             trace = {} if trace_actions else None
             reward = _episode(env, episode_seed, max_steps, encode, decode, genome,
-                              trace=trace, exploration_rate=exploration_rate, sample_ties=sample_ties)
+                              trace=trace, exploration_rate=exploration_rate, sample_ties=sample_ties,
+                              steps_out=episode_steps[label] if episode_steps is not None else None)
             if trace is not None:
                 traces[label].append(trace)
             return reward
@@ -233,6 +238,23 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
             raise RuntimeError("auto_train returned no evaluated genome")
         learned = [episode("heldout", s, result.best_genome) for s in test_seeds]
         random = [episode("random", s) for s in test_seeds]
+        diagnostics = {}
+        if observation_ablation:
+            rows = [compare_observations(env, s, max_steps, encode, decode, result.best_genome)
+                    for s in test_seeds]
+            diagnostics = {
+                "episode_steps": {phase: steps[0] for phase, steps in episode_steps.items()},
+                "observation_ablation": {
+                    "greedy_live_mean": mean(r["live_reward"] for r in rows),
+                    "greedy_frozen_mean": mean(r["frozen_reward"] for r in rows),
+                    "mean_live_minus_frozen": mean(r["live_reward"] - r["frozen_reward"] for r in rows),
+                    "same_trajectory_disagreements": sum(r["action_disagreements"] for r in rows),
+                    "same_trajectory_steps": sum(r["live_steps"] for r in rows),
+                    "ale_repeat_action_probability": (float(env.unwrapped.ale.getFloat("repeat_action_probability"))
+                                                      if env_id.startswith("ALE/") else None),
+                    "episodes": rows,
+                },
+            }
         return {
             "env": env_id, "seed": seed, "inputs": n_inputs, "outputs": n_outputs,
             "train_episode_seed": train_seed, "holdout_seeds": test_seeds,
@@ -244,6 +266,7 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
             **({"profiling_calls": phase_calls["profiling"],
                 "training_calls": phase_calls["training"]} if train_evaluations is not None else {}),
             **({"action_traces": traces} if trace_actions else {}),
+            **diagnostics,
         }
     finally:
         env.close()
@@ -264,6 +287,8 @@ def main(argv=None):
     parser.add_argument("--trace-actions", action="store_true")
     parser.add_argument("--exploration-rate", type=float, default=0.0)
     parser.add_argument("--sample-ties", action="store_true")
+    parser.add_argument("--observation-ablation", action="store_true",
+                        help="additional paired greedy holdouts with live vs frozen initial observations")
     args = parser.parse_args(argv)
     if not 0 <= args.exploration_rate <= 1:
         parser.error("exploration-rate must be between 0 and 1")
@@ -284,6 +309,8 @@ def main(argv=None):
                   holdouts=args.holdouts, warmup=args.warmup, pixel_sampling=args.pixel_sampling)
     budget.update(trace_actions=args.trace_actions, exploration_rate=args.exploration_rate,
                   sample_ties=args.sample_ties)
+    if args.observation_ablation:
+        budget["observation_ablation"] = True
     failures = 0
     for env in args.env:
         for seed in args.seeds:
