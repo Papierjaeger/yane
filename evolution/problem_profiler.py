@@ -13,12 +13,13 @@ Usage::
     print(profile.noise_level)         # > 0 for stochastic tasks
 
 Design notes:
-- Only uses the fitness scalar returned by ``evaluator(genome)``.  No state
-  introspection or gym wrapper required.
+- Fitness metrics only use the scalar returned by ``evaluator(genome)``.
+  Optional input diagnostics sample numerical rows sent to the warmup genome,
+  without environment introspection, task-specific wrappers or extra evaluations.
 - Each warmup genome is evaluated TWICE so that noise (stochasticity) can be
   separated from genome-quality variance.
-- ``state_dim_effective`` is currently set to ``n_inputs`` as a conservative
-  estimate.  A future version may instrument the evaluator to capture states.
+- ``state_dim_effective`` remains the conservative ``n_inputs`` estimate.
+  Sample variation is descriptive, not the true effective dimensionality.
 """
 from __future__ import annotations
 
@@ -60,6 +61,7 @@ class ProblemProfile:
     fitness_std:          Standard deviation.
     fitness_min:          Minimum observed fitness.
     fitness_max:          Maximum observed fitness.
+    observation_summary:  Optional bounded sample statistics, no raw inputs.
     """
 
     task_type: str
@@ -77,12 +79,14 @@ class ProblemProfile:
     fitness_max: float
     alternative_types: list[str] = field(default_factory=list)
     eval_ms_per_genome: float = 0.0
+    observation_summary: dict | None = None
 
     def __setstate__(self, state: dict) -> None:
         self.__dict__.update(state)
         self.__dict__.setdefault("alternative_types", [])
         self.__dict__.setdefault("task_type_confidence", 1.0)
         self.__dict__.setdefault("eval_ms_per_genome", 0.0)
+        self.__dict__.setdefault("observation_summary", None)
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +103,8 @@ class ProblemProfiler:
         self,
         evaluator: Callable,
         n_warmup: int = 50,
+        *,
+        capture_observations: bool = False,
     ) -> ProblemProfile:
         """Profile the evaluator and return a ``ProblemProfile``.
 
@@ -108,6 +114,9 @@ class ProblemProfiler:
         n_warmup:   Number of random genomes to evaluate (each twice).
                     Larger values give more reliable metrics but take longer.
                     Minimum is 5; values below are silently clamped up.
+
+        capture_observations: If true, record bounded input-sample statistics
+                    during existing warmup evaluations; no raw rows are returned.
 
         Returns
         -------
@@ -124,14 +133,24 @@ class ProblemProfiler:
         # 1. Generate n_warmup random genomes from the population template.
         genomes = _sample_random_genomes(pop, n_warmup, rng)
 
+        sampler = None
+        if capture_observations:
+            from yane.core.observation_sampling import ObservationSampler
+            sampler = ObservationSampler(n_inputs)
+
         # 2. Evaluate each genome TWICE to measure noise and eval speed.
         import time as _time
         fitness_a: list[float] = []
         fitness_b: list[float] = []
         _t0 = _time.perf_counter()
         for g in genomes:
-            fitness_a.append(_safe_eval(evaluator, g))
-            fitness_b.append(_safe_eval(evaluator, g))
+            if sampler is None:
+                fitness_a.append(_safe_eval(evaluator, g))
+                fitness_b.append(_safe_eval(evaluator, g))
+            else:
+                with sampler.capture_on(g):
+                    fitness_a.append(_safe_eval(evaluator, g))
+                    fitness_b.append(_safe_eval(evaluator, g))
         _eval_ms_per_genome = (_time.perf_counter() - _t0) * 1000.0 / max(1, n_warmup * 2)
 
         all_fitness = fitness_a + fitness_b
@@ -171,6 +190,7 @@ class ProblemProfiler:
             fitness_max=max(all_fitness),
             alternative_types=alternatives,
             eval_ms_per_genome=_eval_ms_per_genome,
+            observation_summary=sampler.summary() if sampler is not None else None,
         )
 
 

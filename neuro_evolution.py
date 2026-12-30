@@ -5284,6 +5284,8 @@ class NeuroEvolution:
         self,
         evaluator: "Callable",
         n_warmup: int = 50,
+        *,
+        capture_observations: bool = False,
     ) -> "ProblemProfile":
         """Profile the fitness landscape before training.
 
@@ -5297,6 +5299,9 @@ class NeuroEvolution:
         ----------
         evaluator:  Fitness function ``(genome) → float``.
         n_warmup:   Number of random genomes (minimum 5).
+        capture_observations: Optional bounded statistics of the input rows
+                    actually evaluated during profiling (no extra fitness calls
+                    or stored input values). Not a training-strategy change.
 
         Returns
         -------
@@ -5310,7 +5315,9 @@ class NeuroEvolution:
         """
         self._ensure_configured()
         from yane.evolution.problem_profiler import ProblemProfile, ProblemProfiler  # noqa: F401
-        profile = ProblemProfiler(self).profile(evaluator, n_warmup=n_warmup)
+        profile = ProblemProfiler(self).profile(
+            evaluator, n_warmup=n_warmup, capture_observations=capture_observations
+        )
         self._last_problem_profile = profile
         return profile
 

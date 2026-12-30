@@ -150,7 +150,7 @@ def _episode(env, seed, max_steps, encode, decode, genome=None, *, trace=None,
 
 def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_sampling="center",
              trace_actions=False, exploration_rate=0.0, sample_ties=False,
-             train_evaluations=None, observation_ablation=False):
+             train_evaluations=None, observation_ablation=False, profile_observations=False):
     """Compare the learned policy and a random policy on the same held-out seeds."""
     import gymnasium as gym
     from yane import NeuroEvolution
@@ -194,14 +194,14 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
         phase = "training"
         episode_steps = {name: [0] for name in traces} if observation_ablation else None
 
-        if trace_actions or train_evaluations is not None or observation_ablation:
+        if trace_actions or train_evaluations is not None or observation_ablation or profile_observations:
             original_profile = candidate.profile_problem
 
             def profile_with_trace(evaluator, n_warmup):
                 nonlocal phase
                 phase = "profiling"
                 try:
-                    return original_profile(evaluator, n_warmup=n_warmup)
+                    return original_profile(evaluator, n_warmup=n_warmup, capture_observations=profile_observations)
                 finally:
                     phase = "training"
 
@@ -239,10 +239,12 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
         learned = [episode("heldout", s, result.best_genome) for s in test_seeds]
         random = [episode("random", s) for s in test_seeds]
         diagnostics = {}
+        if profile_observations:
+            diagnostics["profile_observations"] = result.problem_profile.observation_summary
         if observation_ablation:
             rows = [compare_observations(env, s, max_steps, encode, decode, result.best_genome)
                     for s in test_seeds]
-            diagnostics = {
+            diagnostics.update({
                 "episode_steps": {phase: steps[0] for phase, steps in episode_steps.items()},
                 "observation_ablation": {
                     "greedy_live_mean": mean(r["live_reward"] for r in rows),
@@ -254,7 +256,7 @@ def run_case(env_id, seed, *, train_seconds, max_steps, holdouts, warmup, pixel_
                                                       if env_id.startswith("ALE/") else None),
                     "episodes": rows,
                 },
-            }
+            })
         return {
             "env": env_id, "seed": seed, "inputs": n_inputs, "outputs": n_outputs,
             "train_episode_seed": train_seed, "holdout_seeds": test_seeds,
@@ -289,6 +291,8 @@ def main(argv=None):
     parser.add_argument("--sample-ties", action="store_true")
     parser.add_argument("--observation-ablation", action="store_true",
                         help="additional paired greedy holdouts with live vs frozen initial observations")
+    parser.add_argument("--profile-observations", action="store_true",
+                        help="bounded input-sample statistics from existing profiling calls")
     args = parser.parse_args(argv)
     if not 0 <= args.exploration_rate <= 1:
         parser.error("exploration-rate must be between 0 and 1")
@@ -311,6 +315,8 @@ def main(argv=None):
                   sample_ties=args.sample_ties)
     if args.observation_ablation:
         budget["observation_ablation"] = True
+    if args.profile_observations:
+        budget["profile_observations"] = True
     failures = 0
     for env in args.env:
         for seed in args.seeds:

@@ -157,3 +157,22 @@ erst ein konsistenter unabhängiger Reward-Vorteil mit echten Beobachtungen
 spricht für deren Nutzen. Recurrent Policies können auch ohne wechselnde
 Eingabe verschiedene Aktionen erzeugen. Unterschiedliche Episodenlängen
 und Zufall der Umgebung müssen bei der Interpretation berücksichtigt werden.
+
+### Tatsächliche Profiling-Eingaben zusammenfassen (opt-in)
+
+```bash
+python -m yane.benchmarks.auto_gym CartPole-v1 ALE/SpaceInvaders-v5 --seeds 113 --train-evaluations 17 --warmup 5 --profile-observations
+```
+
+`--profile-observations` erfasst während der ohnehin ausgeführten
+Warmup-Evaluierungen bis zu zehn numerische Eingabevektoren pro Profiling-Lauf
+(maximal 4096 Eingaben je Vektor; größere Breiten werden nicht gespeichert).
+Die JSON-Ausgabe enthält nur die Anzahl beobachteter Zeilen, gültiger und
+unterschiedlicher Stichproben sowie in der Stichprobe variierender Dimensionen,
+keine Rohwerte. Das ist eine Diagnose, keine Änderung der Fitnessfunktion,
+Trainingsstrategie oder effektiven Eingabedimension. Auch Evaluatoren außerhalb
+von Gym können `profile_problem(..., capture_observations=True)` verwenden.
+Nur Aufrufe von `forward`/`forward_batch` am direkt übergebenen Warmup-Genom
+im aktuellen Evaluator-Kontext werden erfasst; Kopien und andere Modelle sowie
+Holdouts zählen nicht. Zeitmessungen können durch die optionale Erfassung
+beeinflusst werden.
