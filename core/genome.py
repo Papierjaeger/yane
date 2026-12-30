@@ -275,7 +275,11 @@ class Genome:
         if not self._triggered:
             return
         next_triggered: set[Node] = set()
-        for node in self._triggered:
+        # A wave may contain connected nodes: fire order affects their values.
+        # Use the stored genome node order, not identity-based set iteration.
+        node_order = {node: i for i, node in enumerate(self.nodes)}
+        rank = lambda node: node_order.get(node, len(node_order))
+        for node in sorted(self._triggered, key=rank):
             node.fire(next_triggered)
         self._triggered = next_triggered
 
@@ -675,7 +679,9 @@ class Genome:
         """
         from yane.core.node import NodeType as _NT
         self._triggered.clear()
-        for node in self.nodes:
+        node_order = {}
+        for i, node in enumerate(self.nodes):
+            node_order[node] = i
             # Persistent hidden nodes keep value (memory between steps).
             # Output nodes reset (fresh accumulation). Non-persistent nodes
             # are zeroed by fire() after firing, but we zero them here too
@@ -685,9 +691,13 @@ class Genome:
         self.set_inputs(data)
 
         trigger_counts: dict[Node, int] = {}
-        # Use the _triggered set directly — avoids O(all_nodes) scan per iteration.
-        # list() creates a snapshot so fire() can safely modify _triggered via next_pending.
-        pending: list[Node] = list(self._triggered)
+        # Preserve wave/trigger-limit semantics but make ordering reproducible.
+        # Nodes in the same wave can send to one another before they fire;
+        # random identity-hash iteration otherwise changes recurrent outputs
+        # after a clone or checkpoint restore. Sort only pending nodes, using
+        # the persistent node-list order (legacy innovations need not be unique).
+        rank = lambda node: node_order.get(node, len(node_order))
+        pending: list[Node] = sorted(self._triggered, key=rank)
         next_pending: set[Node] = set()
 
         while pending:
@@ -698,8 +708,7 @@ class Genome:
                     continue
                 trigger_counts[node] = cnt + 1
                 node.fire(next_pending)
-            # Convert set directly to list — O(pending) instead of O(all_nodes).
-            pending = list(next_pending)
+            pending = sorted(next_pending, key=rank)
 
         return self.get_outputs()
 
