@@ -4,6 +4,7 @@ from collections import deque
 
 from yane.core.connection import Connection
 from yane.core.node import Node, NodeType
+from yane.core.observation_sampling import _active_capture
 from yane.evolution.mutation import Mutation
 
 # Attributes shared between copy() and crossover() — scalars and Mutation objects.
@@ -721,6 +722,10 @@ class Genome:
         if type(data) is not list:
             data = [float(x) for x in data]
 
+        capture = _active_capture.get()
+        if capture is not None and capture.genome is self:
+            capture.sampler.offer(data)
+
         # _forward_dispatch is set once after topology is resolved:
         # either to the compiled fast-path closure or to _bfs_forward.
         # After the first call, this is a direct 1-attribute-read + 1-call.
@@ -812,6 +817,9 @@ class Genome:
         vals = _np.zeros((N, n_nodes), dtype=_np.float64)
         data = _np.asarray(batch, dtype=_np.float64)  # (N, n_inputs)
         n_inp = data.shape[1] if data.ndim > 1 else 0
+        capture = _active_capture.get()
+        if capture is not None and capture.genome is self:
+            capture.sampler.offer_batch(data)
 
         # --- Input nodes: activate + push to targets -----------------------
         for node in self.input_nodes:
