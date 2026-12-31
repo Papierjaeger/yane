@@ -2472,6 +2472,9 @@ class NeuroEvolution:
             self._budget_enforcer.start()
 
         self._n_evaluations_done = 0
+        # A new train() loop starts a new generation window, even if the
+        # previous invocation ended before its first full population.
+        self._lamarck.reset_generation_budget()
         stop_reason: str | None = None
         iterations = 0
         _gen_size = max(1, self._population_size)  # generation boundary for periodic ticks
