@@ -63,13 +63,49 @@ class LamarckRefiner:
 
     def _consume_budget(self, n_evals: int) -> bool:
         """Record n_evals. Returns True if still within budget (or unlimited)."""
-        self._budget_used_this_gen += n_evals
-        if self.budget_per_gen is None:
-            return True
-        over = self._budget_used_this_gen > self.budget_per_gen
-        if over:
+        if self.budget_per_gen is not None and n_evals > self.budget_remaining:
             self._budget_exhausted_count += 1
-        return not over
+            return False
+        self._budget_used_this_gen += n_evals
+        return True
+
+    def affordable_steps(self, genome: Genome, desired: int, *, baseline_known: bool,
+                         mode: str | None = None) -> int:
+        """Maximum complete optimizer steps within the remaining call quota.
+
+        The explicit pre-evaluation baseline is extra work; a baseline already
+        supplied by the runner is not. NES reserves its final acceptance call,
+        and CMA-ES never starts an incomplete sample batch.
+        """
+        remaining = self.budget_remaining
+        if desired <= 0 or remaining is None:
+            return max(0, desired)
+        connections = genome.get_lamarck_connections()
+        if not connections and not genome.nodes:
+            return 0
+        sigma = getattr(genome, 'lamarck_sigma', genome.sigma_global) * self.sigma
+        if not (0.0 < sigma < 1e6):
+            return 0
+        remaining -= int(not baseline_known)
+        mode = mode or ("nes" if self.nes_mode else "cma" if self.cma_mode else "hill")
+        if mode == "nes":
+            available = (remaining - 1) // 2
+        elif mode == "cma":
+            dim = len(connections) + len(genome.nodes)
+            available = remaining // max(1, self.cma_population, 2 * dim)
+        else:
+            available = remaining
+        allowed = max(0, min(desired, available))
+        if allowed < desired:
+            self._budget_exhausted_count += 1
+        return allowed
+
+    def _budgeted_evaluator(self, fitness_fn: Callable[[Genome], float]):
+        def evaluate(genome: Genome) -> float:
+            if not self._consume_budget(1):
+                raise RuntimeError("Lamarck call quota exceeded despite preflight")
+            return fitness_fn(genome)
+        return evaluate
 
     @property
     def budget_remaining(self) -> int | None:
@@ -260,6 +296,10 @@ class LamarckRefiner:
         if not (0.0 < sigma < 1e6):
             return baseline_fitness if baseline_fitness is not None else fitness_fn(genome)
 
+        steps = self.affordable_steps(genome, steps, baseline_known=baseline_fitness is not None, mode="hill")
+        if steps <= 0:
+            return baseline_fitness if baseline_fitness is not None else fitness_fn(genome)
+        fitness_fn = self._budgeted_evaluator(fitness_fn)
         t0 = time.perf_counter()
         orig_w = [c.weight for c in conns]
         orig_b = [n.bias   for n in nodes]
@@ -268,8 +308,6 @@ class LamarckRefiner:
         n_evals = 0 if baseline_fitness is not None else 1
 
         for _ in range(steps):
-            if not self._consume_budget(1):
-                break
             n_evals += 1
             saved_weights = [c.weight for c in conns]
             saved_biases  = [n.bias   for n in nodes]
@@ -318,6 +356,10 @@ class LamarckRefiner:
         if not (0.0 < sigma < 1e6):
             return baseline_fitness if baseline_fitness is not None else fitness_fn(genome)
 
+        steps = self.affordable_steps(genome, steps, baseline_known=baseline_fitness is not None, mode="cma")
+        if steps <= 0:
+            return baseline_fitness if baseline_fitness is not None else fitness_fn(genome)
+        fitness_fn = self._budgeted_evaluator(fitness_fn)
         t0 = time.perf_counter()
         orig_w = [c.weight for c in conns]
         orig_b = [n.bias for n in nodes]
@@ -397,6 +439,10 @@ class LamarckRefiner:
         if not (0.0 < sigma < 1e6):
             return baseline_fitness if baseline_fitness is not None else fitness_fn(genome)
 
+        k = self.affordable_steps(genome, k, baseline_known=baseline_fitness is not None, mode="nes")
+        if k <= 0:
+            return baseline_fitness if baseline_fitness is not None else fitness_fn(genome)
+        fitness_fn = self._budgeted_evaluator(fitness_fn)
         t0 = time.perf_counter()
         baseline = fitness_fn(genome) if baseline_fitness is None else baseline_fitness
 
@@ -489,6 +535,10 @@ class LamarckRefiner:
         if not (0.0 < sigma < 1e6):
             return baseline_fitness if baseline_fitness is not None else fitness_fn(genome)
 
+        steps = self.affordable_steps(genome, steps, baseline_known=baseline_fitness is not None, mode="hill")
+        if steps <= 0:
+            return baseline_fitness if baseline_fitness is not None else fitness_fn(genome)
+        fitness_fn = self._budgeted_evaluator(fitness_fn)
         t0 = time.perf_counter()
         orig_w = [c.weight for c in conns]
         orig_b = [n.bias   for n in nodes]
