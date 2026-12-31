@@ -185,7 +185,9 @@ class EvaluationRunner:
         species_id = id(sp) if sp is not None else None
         _lamarck_eligible = lamarck.is_eligible_for_species(species_id)
 
-        if lamarck.steps > 0 and _lamarck_eligible:
+        explicit_steps = (lamarck.affordable_steps(genome, lamarck.steps, baseline_known=False)
+                          if _lamarck_eligible else 0)
+        if explicit_steps > 0:
             if lamarck.nes_mode:
                 refine_fn = lamarck.refine_nes
             elif lamarck.sa_mode:
@@ -194,15 +196,15 @@ class EvaluationRunner:
                 refine_fn = lamarck.refine_cma_es
             else:
                 refine_fn = lamarck.refine
-            refine_fn(genome, evaluate_refinement, n_steps=lamarck.steps)
-            n_lamarck_steps = lamarck.steps
+            refine_fn(genome, evaluate_refinement, n_steps=explicit_steps)
+            n_lamarck_steps = explicit_steps
             lamarck.n_applied += 1
-            lamarck.n_steps_total += lamarck.steps
+            lamarck.n_steps_total += explicit_steps
             if sp is not None:
                 sp.lamarck_n_applied += 1
-                sp.lamarck_n_steps_total += lamarck.steps
+                sp.lamarck_n_steps_total += explicit_steps
             if species_id is not None:
-                lamarck.record_species_stats(species_id, lamarck.steps, improved=False)
+                lamarck.record_species_stats(species_id, explicit_steps, improved=False)
 
         start = time.perf_counter()
         raw: list[float] = []
@@ -268,7 +270,8 @@ class EvaluationRunner:
             # Adaptive Lamarck fires after the baseline is known, only when
             # stagnation pressure is high.
             n_steps = lamarck.adaptive_steps(genome, fitness, population)
-            if n_steps > 0 and lamarck._consume_budget(n_steps):
+            n_steps = lamarck.affordable_steps(genome, n_steps, baseline_known=True)
+            if n_steps > 0:
                 if lamarck.nes_mode:
                     refine_fn = lamarck.refine_nes
                 elif lamarck.sa_mode:
