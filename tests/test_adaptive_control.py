@@ -357,10 +357,12 @@ class TestLamarckRefinerBudget(unittest.TestCase):
         r._consume_budget(4)
         self.assertEqual(r.budget_remaining, 6)
 
-    def test_budget_remaining_clamped_to_zero(self):
+    def test_rejected_consumption_does_not_spend_quota(self):
         r = LamarckRefiner()
         r.set_budget(3)
-        r._consume_budget(10)
+        self.assertFalse(r._consume_budget(10))
+        self.assertEqual(r.budget_remaining, 3)
+        self.assertTrue(r._consume_budget(3))
         self.assertEqual(r.budget_remaining, 0)
 
     def test_reset_generation_budget_clears_used(self):
