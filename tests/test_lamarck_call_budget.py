@@ -68,3 +68,20 @@ def test_invalid_sigma_skips_extra_evaluator_call_under_quota():
     r=n._runner.run(g,lambda _:0.,n._population,n._lamarck)
     assert r.n_fitness_calls==1
     assert n._lamarck.budget_remaining==5
+
+
+def test_fresh_train_window_resets_refinement_quota():
+    n = NeuroEvolution(seed=12)
+    n.configure(2, 1)
+    n.set_lamarck(n_steps=3)
+    n.set_lamarck_budget(8)
+    n.set_max_iterations(1)
+    for _ in range(3):
+        calls = []
+        def evaluate(g):
+            calls.append(1)
+            g.reset()
+            return float(g.forward([1, 0])[0])
+        assert n.train(evaluate) == 1
+        assert len(calls) == 5
+        assert n._lamarck.budget_remaining == 4
