@@ -1483,6 +1483,8 @@ class NeuroEvolution:
             self._lamarck.sa_mode = False
             self._lamarck.cma_mode = False
             self._lamarck.set_explicit(n_steps, sigma)
+        if self._param_registry is not None:
+            self._param_registry.sync_lamarck_state(self)
 
     def set_lamarck_adaptive(
         self,
@@ -1528,6 +1530,8 @@ class NeuroEvolution:
             self._lamarck.sa_mode = False
             self._lamarck.cma_mode = False
             self._lamarck.set_adaptive(max_steps, top_k, sigma)
+        if self._param_registry is not None:
+            self._param_registry.sync_lamarck_state(self)
 
     def set_lamarck_budget(self, budget_per_gen: int | None) -> None:
         """Limit Lamarck refinement to at most budget_per_gen evaluations per generation.
@@ -5227,6 +5231,8 @@ class NeuroEvolution:
         """Return the registry, creating and populating it on first call."""
         if self._param_registry is None:
             self._param_registry = build_default_registry(self)
+        else:
+            self._param_registry.sync_lamarck_state(self)
         return self._param_registry
 
     def set_param(self, name: str, value: object) -> None:
@@ -5235,9 +5241,9 @@ class NeuroEvolution:
         Validates the value against the parameter's domain, dispatches to the
         appropriate ``set_*()`` method, and records the change in the registry.
 
-        This is the universal setter used by the MetaOptimizer.  Calling it is
-        equivalent to calling the specific ``set_*()`` method directly — it
-        never bypasses or overrides the underlying setter.
+        This is the universal setter used by the MetaOptimizer. Grouped
+        settings such as Lamarck's optimizer, step count and scale can be
+        edited independently without replacing the other live settings.
 
         Parameters
         ----------
