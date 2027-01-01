@@ -87,7 +87,10 @@ COLD_START_DEFAULTS: dict[str, dict] = {
         "recovery.cooldown": 20,
     },
     "rl_continuous": {
-        "lamarck.mode": "cma_es",
+        # The profile is heuristic, and full-covariance CMA spends a
+        # dimension-dependent batch per step. Keep the low-cost cold-start
+        # behavior until cost-aware trials establish a better choice.
+        "lamarck.mode": "hill_climbing",
         "lamarck.n_steps": 5,
         "pop.size": 150,
         "anytime.enabled": True,
