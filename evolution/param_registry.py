@@ -8,7 +8,7 @@ MetaOptimizer, Feature Gating) build on.
 Design rules:
 - The registry is a *catalog and tracking layer*, not the ground truth.
   ``NeuroEvolution._*`` attributes remain authoritative.
-- Existing ``set_*()`` methods are unchanged; no side-effects added.
+- Grouped configuration uses field-specific edits; untouched settings stay live.
 - ``set_param(name, value)`` validates, dispatches to ``set_*()``, then
   records the change.
 - Pickle-safe: ``__setstate__`` on both classes handles missing fields.
@@ -166,6 +166,22 @@ class ParamRegistry:
             if len(self._change_log) > 500:
                 self._change_log = self._change_log[-500:]
 
+    def sync_lamarck_state(self, ne: "NeuroEvolution") -> None:
+        """Mirror the live grouped state, including implicit schedule changes."""
+        ref = ne._lamarck
+        values = {
+            "lamarck.mode": ref.optimizer,
+            "lamarck.n_steps": ref.steps,
+            "lamarck.sigma": ref.sigma,
+            "lamarck.enabled": ref.steps > 0 or ref.max_steps > 0,
+        }
+        for name, value in values.items():
+            spec = self._specs.get(name)
+            if spec is not None:
+                # Direct setters accept a wider range than the tuning domain.
+                # Report their actual state instead of validating or rewriting it.
+                spec.current_value = value
+
     def dispatch(self, ne: "NeuroEvolution", name: str, value: Any) -> None:
         """Validate, dispatch to setter, then record the change."""
         spec = self._specs.get(name)
@@ -173,11 +189,16 @@ class ParamRegistry:
             raise KeyError(f"Unknown parameter: {name!r}")
         _validate(spec, value)
         dispatcher = self._dispatchers.get(name)
+        if dispatcher in _LAMARCK_STATE_DISPATCHERS:
+            self.sync_lamarck_state(ne)
+        old = spec.current_value
         if dispatcher is not None:
             dispatcher(ne, value)
-        old = spec.current_value
-        spec.current_value = value
-        self._change_log.append({"name": name, "old": old, "new": value})
+        if dispatcher in _LAMARCK_STATE_DISPATCHERS:
+            self.sync_lamarck_state(ne)
+        else:
+            spec.current_value = value
+        self._change_log.append({"name": name, "old": old, "new": spec.current_value})
         if len(self._change_log) > 500:
             self._change_log = self._change_log[-500:]
 
@@ -273,12 +294,35 @@ def build_default_registry(ne: "NeuroEvolution") -> ParamRegistry:
     _register_augmentation(reg)
     _register_phylogeny(reg)
     _register_safety(reg)
+    reg.sync_lamarck_state(ne)
     return reg
 
 
 # ---------------------------------------------------------------------------
 # Sub-registrations — one function per subsystem
 # ---------------------------------------------------------------------------
+
+def _dispatch_lamarck_mode(ne: "NeuroEvolution", value: str) -> None:
+    ne._lamarck.set_optimizer(value)
+
+
+def _dispatch_lamarck_steps(ne: "NeuroEvolution", value: int) -> None:
+    ne._lamarck.set_explicit(value, ne._lamarck.sigma)
+
+
+def _dispatch_lamarck_sigma(ne: "NeuroEvolution", value: float) -> None:
+    ne._lamarck.sigma = float(value)
+
+
+def _dispatch_lamarck_enabled(ne: "NeuroEvolution", value: bool) -> None:
+    ne._lamarck.set_enabled(value)
+
+
+_LAMARCK_STATE_DISPATCHERS = (
+    _dispatch_lamarck_mode, _dispatch_lamarck_steps,
+    _dispatch_lamarck_sigma, _dispatch_lamarck_enabled,
+)
+
 
 def _register_lamarck(reg: ParamRegistry) -> None:
     modes = ["hill_climbing", "nes", "sa", "cma_es"]
@@ -293,19 +337,19 @@ def _register_lamarck(reg: ParamRegistry) -> None:
             subsystem="lamarck",
             description="Weight-refinement algorithm used during Lamarck phase.",
         ),
-        dispatcher=lambda ne, v: ne.set_lamarck(mode=v),
+        dispatcher=_dispatch_lamarck_mode,
     )
     reg.register(
         ParamSpec(
             name="lamarck.n_steps",
             type="integer",
             domain=(0, 50),
-            default=5,
+            default=0,
             stage="both",
             subsystem="lamarck",
-            description="Number of Lamarck refinement steps per genome.",
+            description="Explicit steps per genome; zero leaves any existing adaptive schedule.",
         ),
-        dispatcher=lambda ne, v: ne.set_lamarck(n_steps=v),
+        dispatcher=_dispatch_lamarck_steps,
     )
     reg.register(
         ParamSpec(
@@ -317,7 +361,7 @@ def _register_lamarck(reg: ParamRegistry) -> None:
             subsystem="lamarck",
             description="Perturbation scale for Lamarck hill-climbing/NES/SA.",
         ),
-        dispatcher=lambda ne, v: ne.set_lamarck(sigma=v),
+        dispatcher=_dispatch_lamarck_sigma,
     )
     reg.register(
         ParamSpec(
@@ -329,9 +373,7 @@ def _register_lamarck(reg: ParamRegistry) -> None:
             subsystem="lamarck",
             description="Enable or disable all Lamarck refinement.",
         ),
-        dispatcher=lambda ne, v: (
-            ne.set_lamarck(n_steps=5) if v else ne.set_lamarck(n_steps=0)
-        ),
+        dispatcher=_dispatch_lamarck_enabled,
     )
     reg.register(
         ParamSpec(
