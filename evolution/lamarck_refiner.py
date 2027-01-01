@@ -151,6 +151,32 @@ class LamarckRefiner:
             return f"{prefix}adaptive"
         return "off"
 
+    @property
+    def optimizer(self) -> str:
+        """Selected algorithm, even when refinement is currently disabled."""
+        if self.nes_mode:
+            return "nes"
+        if self.sa_mode:
+            return "sa"
+        if self.cma_mode:
+            return "cma_es"
+        return "hill_climbing"
+
+    def set_optimizer(self, mode: str) -> None:
+        """Change only the algorithm; preserve scheduling, scale and counters."""
+        if mode not in ("hill_climbing", "nes", "sa", "cma_es"):
+            raise ValueError(f"Unknown Lamarck optimizer: {mode!r}")
+        self.nes_mode = mode == "nes"
+        self.sa_mode = mode == "sa"
+        self.cma_mode = mode == "cma_es"
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Disable both schedules, or use five explicit steps if currently off."""
+        if not enabled:
+            self.steps = self.max_steps = 0
+        elif self.steps <= 0 and self.max_steps <= 0:
+            self.set_explicit(5, self.sigma)
+
     def set_explicit(self, n_steps: int, sigma: float) -> None:
         self.steps = max(0, n_steps)
         self.sigma = sigma
