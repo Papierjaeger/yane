@@ -198,7 +198,7 @@ class TestColdStartSuggestion:
 
     def test_rl_continuous_defaults(self):
         params = cold_start_suggestion("rl_continuous")["params"]
-        assert params.get("lamarck.mode") == "cma_es"
+        assert params.get("lamarck.mode") == "hill_climbing"
 
     def test_unknown_task_type_falls_back(self):
         s = cold_start_suggestion("unknown_type")

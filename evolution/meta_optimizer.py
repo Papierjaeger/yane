@@ -444,8 +444,9 @@ class MetaOptimizer:
         # genome costs. Tuning it mid-run blows the time budget (the profiler
         # estimated budget for the initial n_steps; a 5× increase means the
         # run takes 5× longer than expected). Lamarck adaptive mode already
-        # self-tunes this. MetaOptimizer only controls lamarck.mode (which
-        # optimizer to use — that has no cost impact).
+        # self-tunes this. MetaOptimizer only controls lamarck.mode; the
+        # optimizers themselves have different per-step evaluation costs
+        # (especially CMA-ES). Cost-aware mode trials remain a separate task.
         "lamarck.n_steps",
         "lamarck.sigma",
         # ── Population size: disruptive to change mid-training ─────────────────
