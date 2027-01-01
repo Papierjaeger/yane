@@ -388,6 +388,23 @@ yane.set_lamarck_adaptive(mode="cma_es", max_steps=2)
 Die GUI trennt dafür den Zeitplan (`Adaptiv`, `Explizit`, `Aus`) vom
 Optimierer (`Hill-Climbing`, `NES`, `SA`, `CMA-ES`).
 
+Die Parameter-Registry trennt diese Einstellungen ebenfalls:
+
+```python
+yane.set_param("lamarck.mode", "nes")
+yane.set_param("lamarck.n_steps", 3)
+yane.set_param("lamarck.sigma", 0.5)  # NES und die Schrittzahl bleiben erhalten
+```
+
+`lamarck.n_steps` ist die explizite Schrittzahl (0 lässt einen bereits
+konfigurierten adaptiven Zeitplan bestehen). `lamarck.enabled=False` schaltet
+beide Zeitpläne ab; `True` startet bei ausgeschaltetem Refinement fünf
+explizite Schritte mit dem gewählten Optimierer. Ein bloßer Wechsel von
+Optimierer oder Sigma verändert den Zeitplan nicht. Der Cold Start von
+`auto_train()` bleibt bei Hill-Climbing: Ein vollständiger CMA-ES-Schritt
+benötigt mindestens eine dimensionsabhängige Stichprobe; der Wechsel sollte
+erst anhand des tatsächlichen Bewertungsbudgets getestet werden.
+
 ### Adaptive Interspecies-Crossover
 
 ```python
