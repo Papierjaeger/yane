@@ -4,17 +4,18 @@ Directory layout::
 
     logs/
       <category>/
-        2026-05-24_14-10-00/
+        2026-05-24_14-10-00-123456-<id>/
           run.log          — structured training log
           crash.log        — faulthandler output (stack trace on segfault/SIGABRT)
           config.json
           best_genome.json
           fitness_history.csv
-        2026-05-24_15-30-00/
+        2026-05-24_15-30-00-123456-<id>/
           ...
 
 Each ``train()`` invocation creates one timestamped run directory.  Old runs
-are automatically cleaned up (keeps at most ``max_log_dirs`` per category).
+are automatically rotated when known inactive. Active or unidentifiable runs
+are preserved, so ``max_log_dirs`` is a soft per-category limit.
 """
 from __future__ import annotations
 
@@ -22,8 +23,14 @@ import faulthandler
 import json
 import logging
 import logging.handlers
+import math
 import os
 import platform
+import re
+import tempfile
+import uuid
+
+import psutil
 import shutil
 import sys
 import traceback
@@ -49,6 +56,10 @@ _crash_log_fh: IO[str] | None = None
 
 # Whether sys.excepthook has already been patched.
 _excepthook_installed: bool = False
+_active_run_dir: Path | None = None
+_OWNER_FILE = ".run-owner.json"
+_LEGACY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
+_RUN_NAME = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-\d{6}-[0-9a-f]{32}")
 
 
 # ---------------------------------------------------------------------------
@@ -59,7 +70,7 @@ def setup_logging(name: str, log_root_override: str | Path | None = None) -> Pat
     """Create a timestamped log directory and configure the file handler.
 
     Returns the absolute path to the new run directory
-    (``<root>/<name>/<timestamp>/``).
+    (``<root>/<name>/<timestamp>-<unique-id>/``).
 
     Args:
         name: Category name (e.g. ``"xor"``, ``"cartpole"``, ``"benchmarks"``).
@@ -67,12 +78,24 @@ def setup_logging(name: str, log_root_override: str | Path | None = None) -> Pat
             Always relative to the YANE project directory.  Pass ``None`` to
             use the default.
     """
+    global _active_run_dir
     root = _resolve_root(log_root_override)
-    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
+    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S-%f")
     # Sanitize each path component: colons are forbidden in NTFS/SMB directory names.
     safe_name = "/".join(_sanitize_dir_component(p) for p in name.split("/"))
-    run_dir = root / safe_name / timestamp
-    run_dir.mkdir(parents=True, exist_ok=True)
+    category = root / safe_name
+    category.mkdir(parents=True, exist_ok=True)
+    # Put ownership metadata in place before making a run visible to rotation.
+    owner = {"namespace": _process_namespace(), "pid": os.getpid(),
+             "created": psutil.Process().create_time(), "closed": False}
+    pending = Path(tempfile.mkdtemp(prefix=".pending-", dir=category))
+    run_dir = category / f"{timestamp}-{uuid.uuid4().hex}"
+    try:
+        write_json(pending / _OWNER_FILE, owner)
+        pending.rename(run_dir)
+    except Exception:
+        shutil.rmtree(pending, ignore_errors=True)
+        raise
 
     # Configure the shared logger to write into this run directory.
     _setup_file_handler(run_dir / "run.log")
@@ -81,7 +104,19 @@ def setup_logging(name: str, log_root_override: str | Path | None = None) -> Pat
     _enable_crash_logging(run_dir)
     _install_excepthook()
 
-    # Auto-cleanup old runs in this category.
+    # The logger is process-global: replacing its handler ends the previous
+    # logging session in this process. Never release a foreign process's run.
+    previous, _active_run_dir = _active_run_dir, run_dir
+    if previous is not None and previous.is_dir():
+        try:
+            record = json.loads((previous / _OWNER_FILE).read_text(encoding="utf-8"))
+            if (isinstance(record, dict) and record.get("pid") == owner["pid"]
+                    and record.get("created") == owner["created"]
+                    and record.get("namespace") == owner["namespace"]):
+                record["closed"] = True
+                write_json(previous / _OWNER_FILE, record)
+        except (OSError, ValueError, TypeError):
+            pass  # fail closed: preserve the old directory
     _cleanup_old_runs(root, safe_name)
 
     return run_dir
@@ -257,18 +292,64 @@ def _sanitize_dir_component(part: str) -> str:
     return part.replace(":", "-")
 
 
+def _process_namespace() -> list | None:
+    """Identity for local process checks; preserve remote/unknown ownership."""
+    namespace = None
+    if sys.platform.startswith("linux"):
+        try:
+            namespace = os.readlink("/proc/self/ns/pid")
+        except OSError:
+            return None
+    host = platform.node()
+    if not host:
+        return None
+    return [host, psutil.boot_time(), namespace]
+
+
+def _can_rotate(run: Path) -> bool:
+    if _LEGACY_NAME.fullmatch(run.name):
+        # Legacy directories lack process identity. Preserve unfinished ones.
+        return (run / "summary.json").is_file()
+    if not _RUN_NAME.fullmatch(run.name):
+        return False
+    try:
+        record = json.loads((run / _OWNER_FILE).read_text(encoding="utf-8"))
+        if not isinstance(record, dict):
+            return False
+        pid, created = record["pid"], record["created"]
+        if (type(pid) is not int or pid <= 0 or type(created) not in (int, float)
+                or not math.isfinite(created) or created <= 0):
+            return False
+        if record.get("closed") is True:
+            return True
+        namespace = _process_namespace()
+        if namespace is None or record.get("namespace") != namespace:
+            return False
+        try:
+            process = psutil.Process(pid)
+            return abs(process.create_time() - created) > 0.01
+        except psutil.NoSuchProcess:
+            return True
+        except psutil.Error:
+            return False
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
 def _cleanup_old_runs(root: Path, category: str) -> None:
-    """Remove old timestamped directories in *root/category* so at most
-    ``max_log_dirs`` remain (oldest first)."""
+    """Rotate only known inactive runs; active/unknown runs may exceed the cap."""
     cat_dir = root / category
     if not cat_dir.is_dir():
         return
-
-    dirs = sorted(
-        [d for d in cat_dir.iterdir() if d.is_dir()],
-        key=lambda d: d.name,  # ISO timestamps sort chronologically
-    )
-    excess = len(dirs) - max_log_dirs
-    for d in dirs[:excess]:
+    dirs = sorted([d for d in cat_dir.iterdir() if d.is_dir() and not d.is_symlink()
+                   and (_RUN_NAME.fullmatch(d.name) or _LEGACY_NAME.fullmatch(d.name))],
+                  key=lambda d: d.name)
+    excess = max(0, len(dirs) - max_log_dirs)
+    for d in dirs:
+        if excess <= 0:
+            break
+        if d == _active_run_dir or not _can_rotate(d):
+            continue
         shutil.rmtree(d, ignore_errors=True)
-
+        if not d.exists():
+            excess -= 1
